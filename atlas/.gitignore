@@ -6,3 +6,11 @@ __pycache__/
 configs/local.yaml
 .env
 data/
+configs/*.local.yaml
+
+# build artifacts
+/dist/
+/build/
+/appimagetool-*.AppImage
+/atlas-gui.spec
+/appimagetool-*.AppImage

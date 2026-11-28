@@ -1,32 +1,75 @@
-# Profile for the laptop: RTX 5060 Laptop GPU, 8 GB VRAM.
-# Ollama keeps one model on the GPU at a time and swaps when the router switches.
+# Laptop: RTX 5060 Laptop GPU, 8 GB VRAM. One model fits on the GPU at a time.
 profile: laptop
 
 ollama:
   host: http://127.0.0.1:11434
-  timeout_s: 300
-  keep_alive: 10m          # unload idle models after 10 minutes
+  timeout_s: 600
+  keep_alive: 10m
 
 models:
-  fast: qwen3.5:4b           # 3.3 GB, router + quick chat, fully on GPU
-  reasoning: qwen3.5:9b      # 6.6 GB, math / code / planning, fits 8 GB with 8K context
-  # heavy: gpt-oss:20b       # 14 GB, optional: partial CPU offload, slow but smarter
+  fast: qwen3.5:4b
+  reasoning: qwen3.5:9b
+  deep: qwen3.5:9b           # no bigger model fits; gpt-oss:20b works with CPU offload if you have 32 GB RAM
   embed: qwen3-embedding:0.6b
+  # Agent shell worker: qwen3-coder:30b (19 GB MoE, 3B active) split between the 8 GB GPU and 32 GB RAM.
+  # MoE models stay usable with CPU offload because only 3B parameters are active per token.
+  worker: {name: "qwen3-coder:30b", fallback: "qwen3.5:9b"}
+  heavy:  {name: "gpt-oss:120b", enabled: false,
+           reason: "gpt-oss:120b is 65 GB; the laptop has 8 GB VRAM + 32 GB RAM. Use it on the home PC (ssh in and run atlas --profile homepc)."}
 
+# num_gpu = layers on the GPU. qwen3-coder:30b has 48 layers (~0.4 GB each at Q4): 14 on an 8 GB card
+# leaves room for the KV cache. Lower it if you see CUDA out-of-memory, raise it if nvtop shows spare VRAM.
 model_options:
   fast:      {num_ctx: 8192, think: false, temperature: 0.7}
-  reasoning: {num_ctx: 8192, think: true,  temperature: 0.6}
+  reasoning: {num_ctx: 8192, think: false, temperature: 0.6}
+  deep:      {num_ctx: 8192, think: true,  temperature: 0.6}
+  worker:    {num_ctx: 16384, num_gpu: 14, temperature: 0.7, top_p: 0.8}
 
 router:
-  llm_classify: false        # true = ask the fast model when the heuristic is unsure
+  llm_classify: false
   long_prompt_chars: 700
 
+memory:
+  enabled: true
+  extract: true
+  top_k: 5
+  min_similarity: 0.35
+  history_turns: 8
+
+research:
+  subqueries: 4
+  results_per_query: 4
+  max_sources: 6
+  max_chars_per_source: 4000
+  parallel: 1
+  think: false
+  num_ctx: 8192
+  formats: [md]
+
+deep:
+  unload_fast: false
+
 paths:
-  db: data/atlas.db              # relative = inside the repo (atlas/data)
-  workspace: data/workspace     # write_file can only write inside this folder
+  db: data/atlas.db
+  workspace: data/workspace
+  reports: data/reports
+  profile: configs/profile.yaml
+
+voice:
+  enabled: false
 
 agent:
   max_tool_steps: 5
-  system_prompt: >
-    You are Atlas, Muhammad's personal assistant. Be concise and accurate.
-    Use tools when they help (search, files, deadlines). If you are not sure, say so.
+
+shell:
+  worker_role: worker
+  max_steps: 200
+  escalate_after: 3
+  escalate_steps: 4
+  compact_at: 0.65         # small window: compact earlier
+  keep_recent: 6
+  tool_output_chars: 4000
+  command_timeout_s: 120
+  tool_mode: auto
+  exec_sandbox: auto
+  embed_max_mb: 6

@@ -1,0 +1,20 @@
+version: 1
+AppDir:
+  path: build/AppDir
+  app_info:
+    id: com.muhammad.atlas
+    name: Atlas
+    icon: atlas
+    version: "1.0.0"
+    exec: usr/bin/atlas-gui
+    exec_args: ""
+  files:
+    include:
+      - dist/atlas-gui:usr/bin/atlas-gui
+      - share/icons/atlas-128.png:usr/share/icons/hicolor/128x128/apps/atlas.png
+      - share/icons/atlas.svg:usr/share/icons/hicolor/scalable/apps/atlas.svg
+  runtime:
+    env:
+      QT_QPA_PLATFORM: wayland
+AppImage:
+  arch: x86_64

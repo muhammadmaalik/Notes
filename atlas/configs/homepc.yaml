@@ -1,32 +1,88 @@
-# Profile for the home PC: RTX 5070 Ti (16 GB) + RTX 3060 (12 GB), Fedora 44.
-# Tip: pin GPUs later with two Ollama instances or llama-server (see README).
+# Home PC: RTX 5070 Ti (16 GB) + RTX 3060 (12 GB), Fedora 44.
+# Personal tweaks go in configs/homepc.local.yaml (merged on top, never overwritten by upgrades).
 profile: homepc
 
 ollama:
-  host: http://127.0.0.1:11434
-  timeout_s: 600
+  host: http://127.0.0.1:11434      # default host (5070 Ti instance when GPU pinning is on)
+  timeout_s: 900
   keep_alive: 30m
 
+# A model is either a tag, or {name, host} to send that role to a specific Ollama instance.
+# Without GPU pinning everything uses 11434. scripts/setup_gpu_pinning.sh --apply writes
+# configs/homepc.local.yaml that moves fast + embed to the 3060 instance on 11435.
 models:
-  fast: qwen3.5:9b           # Swift (3060)
-  reasoning: gpt-oss:20b     # Sage (5070 Ti)
-  # deep: qwen3.8:27b        # spans both GPUs, load on demand
-  embed: qwen3-embedding:0.6b
+  fast:      {name: "qwen3.5:9b",           host: "http://127.0.0.1:11434"}   # Swift  (3060 when pinned)
+  embed:     {name: "qwen3-embedding:0.6b", host: "http://127.0.0.1:11434"}   # memory (3060 when pinned)
+  reasoning: {name: "gpt-oss:20b",          host: "http://127.0.0.1:11434"}   # Sage   (5070 Ti)
+  deep:      {name: "qwen3.8:27b",          host: "http://127.0.0.1:11434"}   # Deep   (both GPUs)
+  # Agent shell main worker. qwen3-coder:30b = Qwen3-Coder-30B-A3B MoE, Q4_K_M, 19 GB: spread over
+  # 5070 Ti + 3060 (28 GB) it runs fully on GPU. Until you `ollama pull qwen3-coder:30b`, gpt-oss:20b is used.
+  worker:    {name: "qwen3-coder:30b",      host: "http://127.0.0.1:11434", fallback: "gpt-oss:20b"}
+  # Optional, never used automatically. Pick with /heavy (or /model heavy) in the shell.
+  # gpt-oss:120b is 65 GB: more than 28 GB VRAM + 32 GB RAM, so part of it is paged from the NVMe
+  # (mmap). Expect a few tok/s and a multi-minute first load. Measure: atlas bench --role heavy
+  heavy:     {name: "gpt-oss:120b",         host: "http://127.0.0.1:11434", optional: true}
+  # Optional faster big coder: Qwen3-Coder-Next 80B-A3B (3B active) Q4_K_M, 48 GB (community build of
+  # the official 52 GB tag). Fits in VRAM+RAM with partial CPU offload. Pick with /model heavy_coder.
+  heavy_coder: {name: "frob/qwen3-coder-next:80b-a3b-q4_K_M", host: "http://127.0.0.1:11434", optional: true}
 
+# think: false | true | "low" | "medium" | "high"  (levels are for gpt-oss; Qwen takes true/false)
+# num_gpu = layers offloaded to the GPUs (omit to let Ollama decide). keep_alive overrides ollama.keep_alive.
 model_options:
   fast:      {num_ctx: 16384, think: false, temperature: 0.7}
-  reasoning: {num_ctx: 32768, think: true,  temperature: 1.0}
+  reasoning: {num_ctx: 32768, think: low,   temperature: 1.0}
+  deep:      {num_ctx: 32768, think: true,  temperature: 0.6}
+  worker:    {num_ctx: 32768, temperature: 0.7, top_p: 0.8}      # 19 GB + ~3 GB KV cache; 49152 also fits
+  heavy:     {num_ctx: 8192,  think: low, num_gpu: 13, keep_alive: 5m}   # 36 layers; ~13 fit in 28 GB VRAM
+  heavy_coder: {num_ctx: 16384, temperature: 0.7, top_p: 0.8, num_gpu: 26, keep_alive: 10m}  # 48 layers; raise if VRAM allows
 
 router:
-  llm_classify: true
+  llm_classify: false
   long_prompt_chars: 900
 
+memory:
+  enabled: true
+  extract: true            # background fact extraction after each turn (fast model)
+  top_k: 6
+  min_similarity: 0.35
+  history_turns: 12        # user+assistant pairs kept in context
+
+research:
+  subqueries: 5
+  results_per_query: 5
+  max_sources: 8
+  max_chars_per_source: 7000
+  parallel: 3
+  think: medium            # gpt-oss effort for planning + synthesis
+  num_ctx: 32768
+  formats: [md]            # add docx and/or pdf (needs pandoc; pdf also needs typst or a LaTeX engine)
+
+deep:
+  unload_fast: true        # free the 3060 before loading the 27B model
+
 paths:
-  db: data/atlas.db              # relative = inside the repo (atlas/data)
+  db: data/atlas.db
   workspace: data/workspace
+  reports: data/reports
+  profile: configs/profile.yaml
+
+voice:
+  enabled: false           # phase 2
 
 agent:
   max_tool_steps: 8
-  system_prompt: >
-    You are Atlas, Muhammad's personal assistant. Be concise and accurate.
-    Use tools when they help (search, files, deadlines). If you are not sure, say so.
+
+# Agent shell (`atlas`). See SETUP.md "Agent shell".
+shell:
+  worker_role: worker      # main model role; /model switches per session
+  max_steps: 200           # per goal; `--until-done` ignores it
+  escalate_after: 3        # consecutive failed steps -> deep model takes over for escalate_steps turns
+  escalate_steps: 6
+  compact_at: 0.70         # summarise old turns (fast model) at 70% of num_ctx
+  keep_recent: 8
+  tool_output_chars: 6000
+  command_timeout_s: 180
+  tool_mode: auto          # auto | native | json
+  exec_sandbox: auto       # bwrap if installed: commands get read-only /, writable project+sandbox, no network
+  heavy_unload_others: true
+  embed_max_mb: 16
